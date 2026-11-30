@@ -197,54 +197,57 @@ async function localeHooks(aliases: Alias[] = []) {
 }
 
 it.each([
-  { language: "en-US", saved: "ar", dir: "rtl" },
-  { language: "fa-IR", saved: null, dir: "rtl" },
-  { language: "ar-EG", saved: "en", dir: "ltr" },
-  { language: "ar-EG", saved: "invalid", dir: "rtl" },
-  { language: "ar-EG", saved: null, dir: "rtl", blocked: true },
-])("sets $dir before the document body for $language and saved $saved", async (sample) => {
-  const server = await createServer({
-    configFile: false,
-    logLevel: "silent",
-    plugins: [controlUiLocaleModulesPlugin()],
-    optimizeDeps: { noDiscovery: true },
-    server: { middlewareMode: true, hmr: false, watch: null },
-  });
-  let html: string;
-  try {
-    html = await server.transformIndexHtml(
-      "/",
-      '<html lang="en"><head><script>window.bootLocale={dir:document.documentElement.dir,lang:document.documentElement.lang,body:document.body};</script></head><body></body></html>',
-    );
-  } finally {
-    await server.close();
-  }
-  const page = new JSDOM(html, {
-    url: "https://gateway.example/",
-    runScripts: "dangerously",
-    beforeParse(window) {
-      Object.defineProperty(window.navigator, "language", { value: sample.language });
-      if (sample.blocked) {
-        Object.defineProperty(window, "localStorage", {
-          get() {
-            throw new Error("denied");
-          },
-        });
-      } else if (sample.saved) {
-        window.localStorage.setItem("openclaw.i18n.locale", sample.saved);
-      }
-    },
-  });
-  try {
-    expect(Reflect.get(page.window, "bootLocale")).toEqual({
-      dir: sample.dir,
-      lang: "en",
-      body: null,
+  { language: "en-US", saved: "ar", dir: "rtl", lang: "ar" },
+  { language: "fa-IR", saved: null, dir: "rtl", lang: "fa" },
+  { language: "ar-EG", saved: "en", dir: "ltr", lang: "en" },
+  { language: "ar-EG", saved: "invalid", dir: "rtl", lang: "ar" },
+  { language: "ar-EG", saved: null, dir: "rtl", lang: "ar", blocked: true },
+])(
+  "sets $lang and $dir before the document body for $language and saved $saved",
+  async (sample) => {
+    const server = await createServer({
+      configFile: false,
+      logLevel: "silent",
+      plugins: [controlUiLocaleModulesPlugin()],
+      optimizeDeps: { noDiscovery: true },
+      server: { middlewareMode: true, hmr: false, watch: null },
     });
-  } finally {
-    page.window.close();
-  }
-});
+    let html: string;
+    try {
+      html = await server.transformIndexHtml(
+        "/",
+        '<html lang="en"><head><script>window.bootLocale={dir:document.documentElement.dir,lang:document.documentElement.lang,body:document.body};</script></head><body></body></html>',
+      );
+    } finally {
+      await server.close();
+    }
+    const page = new JSDOM(html, {
+      url: "https://gateway.example/",
+      runScripts: "dangerously",
+      beforeParse(window) {
+        Object.defineProperty(window.navigator, "language", { value: sample.language });
+        if (sample.blocked) {
+          Object.defineProperty(window, "localStorage", {
+            get() {
+              throw new Error("denied");
+            },
+          });
+        } else if (sample.saved) {
+          window.localStorage.setItem("openclaw.i18n.locale", sample.saved);
+        }
+      },
+    });
+    try {
+      expect(Reflect.get(page.window, "bootLocale")).toEqual({
+        dir: sample.dir,
+        lang: sample.lang,
+        body: null,
+      });
+    } finally {
+      page.window.close();
+    }
+  },
+);
 
 async function loadLocaleSource(
   load: Awaited<ReturnType<typeof localeHooks>>["load"],

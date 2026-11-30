@@ -22,6 +22,7 @@ import { resolvePluginContributionOwners } from "../plugins/plugin-registry.js";
 import { defaultRuntime as runtime } from "../runtime.js";
 import { resolveUserPath } from "../utils.js";
 import { createClackPrompter } from "../wizard/clack-prompter.js";
+import { t } from "../wizard/i18n/index.js";
 import { WizardCancelledError } from "../wizard/prompts.js";
 import { writeWizardConfigFile } from "../wizard/setup.shared.js";
 import { storeChannelSetupCredentials } from "./channels/plugin-config-persistence.js";
@@ -76,16 +77,16 @@ async function promptWebToolsConfig(
 
   note(
     [
-      "Web search lets your agent look things up online using the `web_search` tool.",
-      "Codex-capable models can use native Codex web search.",
-      "Other models use a separate web search provider, which you can configure here.",
-      "Docs: https://docs.openclaw.ai/tools/web",
+      t("configure.web.searchIntro1"),
+      t("configure.web.searchIntro2"),
+      t("configure.web.searchIntro3"),
+      t("wizard.finalize.webDocs"),
     ].join("\n"),
     "Web search",
   );
 
   const enableSearch = await prompts.confirm({
-    message: "Enable the web_search tool?",
+    message: t("configure.web.enableSearch"),
     initialValue: existingSearch?.enabled ?? hasManagedSearchProviders,
   });
 
@@ -102,9 +103,9 @@ async function promptWebToolsConfig(
     if (codexRelevant) {
       note(
         [
-          "Codex-capable models can use native Codex web search instead of a separate provider.",
-          "Other models need a separate web search provider.",
-          "If you do not choose one, OpenClaw can select a provider from available credentials; otherwise other models may not have web search.",
+          t("configure.web.codexNative1"),
+          t("configure.web.codexNative2"),
+          t("configure.web.codexNative3"),
           ...(describeCodexNativeWebSearch(nextConfig)
             ? [describeCodexNativeWebSearch(nextConfig)!]
             : []),
@@ -113,23 +114,23 @@ async function promptWebToolsConfig(
       );
 
       const enableCodexNative = await prompts.confirm({
-        message: "Enable native Codex web search for Codex-capable models?",
+        message: t("configure.web.enableCodexNative"),
         initialValue: existingSearch?.openaiCodex?.enabled === true,
       });
 
       const codexMode = enableCodexNative
         ? await prompts.select({
-            message: "Native Codex web search mode",
+            message: t("configure.web.codexMode"),
             options: [
               {
                 value: "cached",
-                label: "cached (recommended)",
-                hint: "Uses cached web content",
+                label: t("configure.web.codexModeCached"),
+                hint: t("configure.web.codexModeCachedHint"),
               },
               {
                 value: "live",
                 label: "live",
-                hint: "Allows live external web access",
+                hint: t("configure.web.codexModeLiveHint"),
               },
             ],
             initialValue: existingSearch?.openaiCodex?.mode ?? "cached",
@@ -160,9 +161,9 @@ async function promptWebToolsConfig(
       if (searchProviderOptions.length === 0) {
         note(
           [
-            "No web search providers are currently available under this plugin policy.",
-            "Enable plugins or remove deny rules, then rerun configure.",
-            "Docs: https://docs.openclaw.ai/tools/web",
+            t("configure.web.noProviders"),
+            t("configure.web.enablePluginsHint"),
+            t("wizard.finalize.webDocs"),
           ].join("\n"),
           "Web search",
         );
@@ -191,16 +192,10 @@ async function promptWebToolsConfig(
     }
   }
 
-  note(
-    [
-      "`web_fetch` is a separate tool for reading a specific URL.",
-      "It does not require an API key and works independently of web search providers, including Codex.",
-    ].join("\n"),
-    "Web fetch",
-  );
+  note([t("configure.web.fetchIntro1"), t("configure.web.fetchIntro2")].join("\n"), "Web fetch");
 
   const enableFetch = await prompts.confirm({
-    message: "Enable the web_fetch tool?",
+    message: t("configure.web.enableFetch"),
     initialValue: existingFetch?.enabled ?? true,
   });
 
@@ -225,7 +220,7 @@ async function promptWebToolsConfig(
 /** Run the configure wizard, optionally limited to selected sections. */
 export async function runConfigureWizard(opts: { sections?: WizardSection[] }) {
   try {
-    intro("OpenClaw configure");
+    intro(t("configure.title"));
     const prompter = createClackPrompter();
 
     const prepared = await readConfigFileSnapshotForWrite();
@@ -245,14 +240,16 @@ export async function runConfigureWizard(opts: { sections?: WizardSection[] }) {
       : {};
 
     if (snapshot.exists) {
-      const title = snapshot.valid ? "Existing config detected" : "Invalid config";
+      const title = snapshot.valid
+        ? t("wizard.setup.existingConfigTitle")
+        : t("wizard.setup.invalidConfigTitle");
       note(summarizeExistingConfig(baseConfig), title);
       if (!snapshot.valid && snapshot.issues.length > 0) {
         note(
           [
             ...snapshot.issues.map((iss) => terminalText`- ${iss.path}: ${iss.message}`),
             "",
-            "Docs: https://docs.openclaw.ai/gateway/configuration",
+            t("configure.docsConfig"),
           ].join("\n"),
           "Config issues",
         );
@@ -312,11 +309,11 @@ export async function runConfigureWizard(opts: { sections?: WizardSection[] }) {
         : Promise.resolve(null);
       const [localProbe, remoteProbe] = await Promise.all([localProbePromise, remoteProbePromise]);
       return await prompts.select({
-        message: "Where will the Gateway run?",
+        message: t("configure.gatewayWhere"),
         options: [
           {
             value: "local",
-            label: "Local (this machine)",
+            label: t("configure.gatewayWhereLocal"),
             hint: localProbe.ok
               ? `Gateway reachable (${localUrl})`
               : "authUnavailable" in localProbe
@@ -325,7 +322,7 @@ export async function runConfigureWizard(opts: { sections?: WizardSection[] }) {
           },
           {
             value: "remote",
-            label: "Remote (info-only)",
+            label: t("configure.gatewayWhereRemote"),
             hint: !remoteUrl
               ? "No remote URL configured yet"
               : remoteProbe?.ok
@@ -368,7 +365,7 @@ export async function runConfigureWizard(opts: { sections?: WizardSection[] }) {
               : "Remote gateway configured; health check skipped.",
         );
       } else {
-        outro("Remote gateway configured.");
+        outro(t("wizard.setup.remoteConfigured"));
       }
       return;
     }
@@ -395,7 +392,7 @@ export async function runConfigureWizard(opts: { sections?: WizardSection[] }) {
       const agentIds = listAgentIds(nextConfig);
       if (!setupAgentId && agentIds.length > 1) {
         setupAgentId = await prompts.select({
-          message: "Which agent do you want to configure?",
+          message: t("configure.whichAgent"),
           options: agentIds.map((id) => ({ value: id, label: id })),
         });
       }
@@ -435,7 +432,7 @@ export async function runConfigureWizard(opts: { sections?: WizardSection[] }) {
     const configureWorkspace = async () => {
       const target = await resolveSetupTarget();
       const workspaceInput = await prompts.text({
-        message: "Workspace directory",
+        message: t("wizard.setup.workspaceDirectory"),
         initialValue: target.workspaceDir,
       });
       const workspaceDir = resolveUserPath(
@@ -452,7 +449,7 @@ export async function runConfigureWizard(opts: { sections?: WizardSection[] }) {
           note(
             [
               terminalText`Existing workspace detected at ${workspaceDir}`,
-              "Existing files are preserved. Missing templates may be created, never overwritten.",
+              t("configure.workspaceTemplatesNote"),
             ].join("\n"),
             "Existing workspace",
           );
@@ -467,17 +464,17 @@ export async function runConfigureWizard(opts: { sections?: WizardSection[] }) {
 
     const configureChannelsSection = async () => {
       const channelMode = await prompts.select({
-        message: "Channel setup",
+        message: t("wizard.channels.setupTitle"),
         options: [
           {
             value: "configure",
-            label: "Add or update channels",
-            hint: "Configure accounts and disable unselected accounts",
+            label: t("configure.channelAddUpdate"),
+            hint: t("configure.channelAddUpdateHint"),
           },
           {
             value: "remove",
-            label: "Remove channel config",
-            hint: "Delete channel tokens/settings from openclaw.json",
+            label: t("configure.channelRemove"),
+            hint: t("configure.channelRemoveHint"),
           },
         ],
         initialValue: "configure",
@@ -545,7 +542,7 @@ export async function runConfigureWizard(opts: { sections?: WizardSection[] }) {
       daemon: async () => {
         if (!didConfigureGateway) {
           const portInput = await prompts.text({
-            message: "Gateway port for service install",
+            message: t("configure.gatewayPortForService"),
             initialValue: String(gatewayPort),
             validate: validateGatewayPortInput,
           });
@@ -565,7 +562,7 @@ export async function runConfigureWizard(opts: { sections?: WizardSection[] }) {
 
     if (selectedSections) {
       if (selectedSections.length === 0) {
-        outro("No configuration changes selected.");
+        outro(t("configure.noChanges"));
         return;
       }
 
@@ -592,12 +589,12 @@ export async function runConfigureWizard(opts: { sections?: WizardSection[] }) {
 
       while (true) {
         const choice = await prompts.select<ConfigureSectionChoice>({
-          message: "What do you want to configure?",
+          message: t("configure.whatToConfigure"),
           options: [
             ...CONFIGURE_SECTION_OPTIONS,
             {
               value: "__continue",
-              label: ranSection ? "Done" : "Skip for now",
+              label: ranSection ? t("common.done") : t("common.skipForNow"),
             },
           ],
           initialValue: CONFIGURE_SECTION_OPTIONS[0]?.value,
@@ -621,10 +618,10 @@ export async function runConfigureWizard(opts: { sections?: WizardSection[] }) {
       if (!ranSection) {
         if (hasPendingConfig) {
           await persistPendingConfig();
-          outro("Gateway mode set to local.");
+          outro(t("configure.gatewayLocalSet"));
           return;
         }
-        outro("No configuration changes selected.");
+        outro(t("configure.noChanges"));
         return;
       }
     }
@@ -633,9 +630,7 @@ export async function runConfigureWizard(opts: { sections?: WizardSection[] }) {
       ...(daemonSetupOutcome === "failed" ? ["daemon setup"] : []),
       ...(healthCheckOutcome === "failed" ? ["health check"] : []),
     ];
-    let completionMessage = didPersistConfig
-      ? "Configuration updated."
-      : "No configuration changes selected.";
+    let completionMessage = didPersistConfig ? "Configuration updated." : t("configure.noChanges");
     if (failedSideEffects.length > 0) {
       completionMessage = `${didPersistConfig ? "Configuration updated" : "Configuration unchanged"}, but ${failedSideEffects.join(" and ")} failed.`;
     } else if (!didPersistConfig && healthCheckOutcome) {
@@ -708,7 +703,7 @@ export async function runConfigureWizard(opts: { sections?: WizardSection[] }) {
     const gatewayStatusLine = probeAuth.warning
       ? "Gateway: auth unavailable (check skipped)"
       : gatewayProbe.ok
-        ? "Gateway: reachable"
+        ? t("wizard.finalize.gatewayReachable")
         : terminalText`Gateway: not detected${gatewayProbe.detail ? ` (${gatewayProbe.detail})` : ""}`;
     const windowsFirewallLines = formatWindowsGatewayFirewallGuidance({ bind });
 
@@ -718,7 +713,7 @@ export async function runConfigureWizard(opts: { sections?: WizardSection[] }) {
         terminalText`Gateway WS: ${displayLinks.wsUrl}`,
         gatewayStatusLine,
         ...windowsFirewallLines,
-        "Docs: https://docs.openclaw.ai/web/control-ui",
+        t("wizard.finalize.controlUiDocs"),
       ].join("\n"),
       "Control UI",
     );

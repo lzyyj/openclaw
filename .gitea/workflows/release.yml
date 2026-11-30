@@ -1,0 +1,202 @@
+# .gitea/workflows/release.yml
+#
+# 一条流水线，两个发布通道（lane）：
+#   cn       → 分支 lzyyj            → openclaw-cn-<base>-cn.N.tgz
+#   official → 分支 upstream-official → openclaw-<base>.tgz（零补丁对照版）
+#
+# 设计要点：
+#   1. 不依赖 actions/checkout —— 直接 git clone。外网到 github.com 不稳定，
+#      拉不到外部 action 时整条流水线会静默挂掉，裸 shell 最稳。
+#   2. 构建逻辑全在 scripts/release-lane.mjs，本机和 CI 走同一份代码。
+#   3. 发布目标是 gitee release，需要仓库 Secret: GITEE_TOKEN。
+#
+# runner 前置（.130 上的 act_runner 容器/主机必须满足）:
+#   - node >= 24.16 （仓库 engines 要求）
+#   - pnpm（corepack enable 或预装）
+#   - git
+#   - 建议 8G+ 内存、20G+ 空闲磁盘（全量重建 + npm pack）
+
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      lane:
+        description: "发布通道：cn（中文化版）/ official（官方零补丁）"
+        required: true
+        default: "cn"
+        type: choice
+        options: ["cn", "official"]
+      publish:
+        description: "构建完成后发布到 gitee release"
+        required: true
+        default: false
+        type: boolean
+      tag:
+        description: "release tag（留空自动生成：cn → v<version>，official → official-<version>）"
+        required: false
+        type: string
+      lowmem:
+        description: "仅验证流水线：跳过 .d.ts 构建（产物不完整，不能对外发布）"
+        required: true
+        default: false
+        type: boolean
+      heapmb:
+        description: "覆盖 tsdown 堆上限 MB（小内存机器填 4608 可绕过内存闸门；留空=自动）"
+        required: false
+        default: ""
+        type: string
+  push:
+    tags:
+      - "v*-cn*"
+      - "official-*"
+
+concurrency:
+  group: release-${{ inputs.lane || 'tag' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Resolve lane and branch
+        id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${{ inputs.lane }}" ]; then
+            LANE="${{ inputs.lane }}"
+          elif [[ "${GITEA_REF_NAME:-}" == *-cn* ]]; then
+            LANE="cn"
+          else
+            LANE="official"
+          fi
+          case "$LANE" in
+            cn)       BRANCH="lzyyj" ;;
+            official) BRANCH="upstream-official" ;;
+            *) echo "未知 lane: $LANE"; exit 1 ;;
+          esac
+          echo "lane=$LANE"     >> "$GITHUB_OUTPUT"
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          echo "通道: $LANE / 分支: $BRANCH"
+
+      # runner 的 ubuntu-latest 标签实际是 node:20-bookworm，而仓库 engines 要求 node>=24.16。
+      # 所以不依赖 runner 镜像，自举一个 node 24 到 /opt/node24（实测 npmmirror 下载 3s）。
+      - name: Bootstrap node 24
+        shell: bash
+        run: |
+          set -euo pipefail
+          NODE_VER="24.22.0"
+          ARCH="x64"; [ "$(uname -m)" = "aarch64" ] && ARCH="arm64"
+          TARBALL="node-v${NODE_VER}-linux-${ARCH}.tar.xz"
+          if [ ! -x /opt/node24/bin/node ]; then
+            mkdir -p /opt/node24
+            curl -fsSL -m 300 -o /tmp/node24.tar.xz \
+              "https://npmmirror.com/mirrors/node/v${NODE_VER}/${TARBALL}" \
+              || curl -fsSL -m 300 -o /tmp/node24.tar.xz \
+                 "https://nodejs.org/dist/v${NODE_VER}/${TARBALL}"
+            tar -xJf /tmp/node24.tar.xz -C /opt/node24 --strip-components=1
+            rm -f /tmp/node24.tar.xz
+          fi
+          export PATH="/opt/node24/bin:$PATH"
+          node -v
+          git --version
+          corepack enable --install-directory /opt/node24/bin
+          corepack prepare pnpm@12.9.0 --activate
+          pnpm -v
+          echo "/opt/node24/bin" >> "$GITHUB_PATH"
+
+      - name: Clone target branch
+        shell: bash
+        env:
+          CLONE_TOKEN: ${{ secrets.CLONE_TOKEN }}
+        run: |
+          set -euo pipefail
+          TOKEN="${CLONE_TOKEN:-}"
+          if [ -z "$TOKEN" ]; then TOKEN="${{ gitea.token }}"; fi
+          BASE="${{ gitea.server_url }}"
+          REPO="${{ gitea.repository }}"
+          if [ -z "$TOKEN" ] || [ -z "$REPO" ]; then
+            echo "缺少 CLONE_TOKEN / gitea.token / gitea.repository 上下文"; exit 1
+          fi
+          HOST_PATH="${BASE#http://}"
+          HOST_PATH="${HOST_PATH#https://}"
+          HOST_PATH="${HOST_PATH%/}"
+          rm -rf work
+          # 必须 https：实测 http:// 经反代会被直接回 remote: Unauthorized
+          git clone --depth 1 --branch "${{ steps.plan.outputs.branch }}" \
+            "https://oauth2:${TOKEN}@${HOST_PATH}/${REPO}.git" work
+          cd work
+          git log -1 --format='%h %s'
+
+      # 依赖装两次兜底：先用国内镜像（快），失败再回官方源（防镜像缺包）。
+      # 装完 release-lane 看到 node_modules 就会跳过自己的安装步骤。
+      - name: Install dependencies
+        shell: bash
+        working-directory: work
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile --registry https://registry.npmmirror.com \
+            || pnpm install --frozen-lockfile --registry https://registry.npmjs.org
+          node -e "console.log('node_modules entries:', require('fs').readdirSync('node_modules').length)"
+
+      # 硬闸门：全量构建峰值约 4.7G 堆 + native 分配。实测 .235（7.4G 总内存）
+      # 在可用 2.2G 时被拖到整机假死、需要人工重启。所以这里先拦，不让它发生。
+      - name: Memory gate
+        shell: bash
+        env:
+          LOWMEM: ${{ inputs.lowmem }}
+        run: |
+          set -euo pipefail
+          MEM_MB=$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)
+          AVAIL_MB=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
+          echo "MemTotal=${MEM_MB}MB  MemAvailable=${AVAIL_MB}MB  lowmem=${LOWMEM:-false}"
+          if [ "${LOWMEM:-false}" = "true" ]; then
+            echo "lowmem 模式：仅验证编译链，产物无 .d.ts、打包校验会失败，不会发布"
+            exit 0
+          fi
+          if [ "$MEM_MB" -lt 12288 ] || [ "$AVAIL_MB" -lt 6144 ]; then
+            echo "::error::内存不足，已阻止全量构建（本机 ${MEM_MB}MB 总内存 / ${AVAIL_MB}MB 可用）。这台 runner 上次全量构建时整机假死。"
+            echo "可选：1) 换 >=16G 内存的构建机  2) 勾选 lowmem 只验证流水线（产物不可发布）  3) 在本机构建：node scripts/release-lane.mjs --lane cn --publish"
+            exit 1
+          fi
+
+      - name: Build and pack
+        shell: bash
+        working-directory: work
+        env:
+          # 小内存机器（.235 只有 7.4G、可用 2G）：跳过声明文件构建 + 压低堆上限。
+          # 两者留空时 build-all 走默认全量构建，大机器不受影响。
+          OPENCLAW_TSDOWN_MAX_OLD_SPACE_MB: ${{ inputs.heapmb }}
+          OPENCLAW_RUN_NODE_SKIP_DTS_BUILD: ${{ inputs.lowmem && '1' || '' }}
+        run: |
+          set -euo pipefail
+          echo "lowmem=${{ inputs.lowmem }} heap=${OPENCLAW_TSDOWN_MAX_OLD_SPACE_MB:-default} skipDts=${OPENCLAW_RUN_NODE_SKIP_DTS_BUILD:-0}"
+          free -m || true
+          node scripts/release-lane.mjs --lane "${{ steps.plan.outputs.lane }}" --json | tee /tmp/lane.json
+
+      - name: Publish to gitee release
+        if: ${{ inputs.publish == true || startsWith(gitea.ref, 'refs/tags/') }}
+        shell: bash
+        working-directory: work
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GITEE_TOKEN:-}" ]; then
+            echo "缺少 Secret GITEE_TOKEN，跳过发布"; exit 1
+          fi
+          OUT=$(ls -d releases/*/ | tail -1)
+          VERSION=$(node -e "console.log(require('./$OUT/MANIFEST.json').version)")
+          if [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          elif [ "${{ steps.plan.outputs.lane }}" = "cn" ]; then
+            TAG="v${VERSION}"
+          else
+            TAG="official-${VERSION}"
+          fi
+          node scripts/publish-gitee.mjs \
+            --dir "$OUT" \
+            --repo lzyyj/openclaw \
+            --tag "$TAG"

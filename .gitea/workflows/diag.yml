@@ -1,0 +1,52 @@
+# 临时诊断流水线：摸清 runner 实际资源 + 校验 Secret 是否生效。
+# 只打印信息，不构建、不停任何容器；手动触发，用完可删。
+name: Diag
+
+on:
+  workflow_dispatch:
+
+jobs:
+  info:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Host resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "=== uname ==="; uname -a
+          echo "=== cpu ==="; nproc; grep -m1 'model name' /proc/cpuinfo || true
+          echo "=== memory (MB) ==="; free -m || true
+          echo "=== disk ==="; df -h / 2>/dev/null || true
+          echo "=== node ==="
+          node -v
+          node -e "const os=require('os'),v8=require('v8');console.log('totalmem GB=',(os.totalmem()/1024/1024/1024).toFixed(2));console.log('freemem GB=',(os.freemem()/1024/1024/1024).toFixed(2));console.log('v8 heap limit MB=',(v8.getHeapStatistics().heap_size_limit/1024/1024).toFixed(0));"
+          echo "=== swapon ==="; swapon --show || true
+
+      - name: Secret check
+        shell: bash
+        env:
+          CLONE_TOKEN: ${{ secrets.CLONE_TOKEN }}
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "CLONE_TOKEN length = ${#CLONE_TOKEN}"
+          echo "GITEE_TOKEN length = ${#GITEE_TOKEN}"
+          if [ -n "${GITEE_TOKEN:-}" ]; then
+            echo "GITEE_TOKEN present -> probe gitee api"
+            code=$(curl -s -o /tmp/u.json -w '%{http_code}' -H "Authorization: token ${GITEE_TOKEN}" https://gitee.com/api/v5/user)
+            echo "gitee /user http=$code"
+            head -c 200 /tmp/u.json; echo
+          else
+            echo "GITEE_TOKEN missing in this run"
+          fi
+
+      - name: Docker host view
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v docker >/dev/null 2>&1; then echo "no docker cli"; exit 0; fi
+          echo "=== docker ps (host) ==="
+          docker ps --format '{{.Names}}\t{{.Image}}\t{{.Status}}' || true
+          echo "=== docker stats (host, no-stream) ==="
+          docker stats --no-stream --format '{{.Name}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.CPUPerc}}' || true

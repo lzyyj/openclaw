@@ -10,6 +10,7 @@ import { isRootVersionInvocation } from "../argv.js";
 import { formatCliBannerLine, hasEmittedCliBanner } from "../banner.js";
 import { CLI_NAME } from "../cli-name.js";
 import { formatHelpExamples } from "../help-format.js";
+import { getText } from "../i18n.js";
 import {
   getCommanderErrorCommandNames,
   getCommanderErrorCommandPath,
@@ -28,8 +29,10 @@ const ROOT_COMMANDS_WITH_SUBCOMMANDS = new Set([
     .filter((descriptor) => descriptor.hasSubcommands)
     .map((descriptor) => descriptor.name),
 ]);
-const ROOT_COMMANDS_HINT =
-  "Hint: commands suffixed with * have subcommands. Run <command> --help for details.";
+const ROOT_COMMANDS_HINT = getText(
+  "help.subcommands_hint",
+  "Hint: commands suffixed with * have subcommands. Run <command> --help for details.",
+);
 
 const EXAMPLES = [
   ["openclaw onboard", "Run guided setup for a local Gateway, workspace, auth, and channels."],
@@ -61,13 +64,16 @@ export function formatProgramHelpOutput(str: string): string {
     "m",
   ).test(output);
   if (isRootHelp && /^Commands:/m.test(output)) {
-    output = output.replace(/^Commands:/m, `Commands:\n  ${theme.muted(ROOT_COMMANDS_HINT)}`);
+    output = output.replace(
+      /^Commands:/m,
+      `${getText("help.commands", "Commands:")}\n  ${theme.muted(ROOT_COMMANDS_HINT)}`,
+    );
   }
 
   return output
-    .replace(/^Usage:/gm, theme.heading("Usage:"))
-    .replace(/^Options:/gm, theme.heading("Options:"))
-    .replace(/^Commands:/gm, theme.heading("Commands:"));
+    .replace(/^Usage:/gm, theme.heading(getText("help.usage", "Usage:")))
+    .replace(/^Options:/gm, theme.heading(getText("help.options", "Options:")))
+    .replace(/^Commands:/gm, theme.heading(getText("help.commands", "Commands:")));
 }
 
 export function configureProgramHelp(
@@ -90,15 +96,23 @@ export function configureProgramHelp(
     )
     .option(
       "--dev",
-      "Dev profile: isolate state under ~/.openclaw-dev, default gateway port 19001, and shift derived ports (browser/canvas)",
+      getText(
+        "help.dev_profile",
+        "Dev profile: isolate state under ~/.openclaw-dev, default gateway port 19001, and shift derived ports (browser/canvas)",
+      ),
     )
     .option(
       "--profile <name>",
-      "Use a named profile (isolates OPENCLAW_STATE_DIR/OPENCLAW_CONFIG_PATH under ~/.openclaw-<name>)",
+      getText(
+        "help.profile",
+        "Use a named profile (isolates OPENCLAW_STATE_DIR/OPENCLAW_CONFIG_PATH under ~/.openclaw-<name>)",
+      ),
     )
     .option(
       "--log-level <level>",
-      `Global log level override for file + console (${CLI_LOG_LEVEL_VALUES})`,
+      getText("help.log_level", "Global log level override for file + console ({levels})", {
+        levels: CLI_LOG_LEVEL_VALUES,
+      }),
       (value) => {
         const parsed = tryParseLogLevel(value);
         if (!parsed) {
@@ -108,9 +122,9 @@ export function configureProgramHelp(
       },
     );
 
-  program.option("--no-color", "Disable ANSI colors", false);
-  program.helpOption("-h, --help", "Display help for command");
-  program.helpCommand("help [command]", "Display help for command");
+  program.option("--no-color", getText("help.no_color", "Disable ANSI colors"), false);
+  program.helpOption("-h, --help", getText("help.display_help", "Display help for command"));
+  program.helpCommand("help [command]", getText("help.display_help", "Display help for command"));
 
   program.configureHelp({
     sortSubcommands: true,
@@ -166,6 +180,8 @@ export function configureProgramHelp(
       return "";
     }
     const docs = formatDocsLink("/cli", "docs.openclaw.ai/cli");
-    return `\n${theme.heading("Examples:")}\n${fmtExamples}\n\n${theme.muted("Docs:")} ${docs}\n${theme.muted("Support:")} https://community.openclaw.ai/\n`;
+    const examplesHeading = theme.heading(getText("help.examples", "Examples:"));
+    const docsLabel = theme.muted(getText("help.docs", "Docs:"));
+    return `\n${examplesHeading}\n${fmtExamples}\n\n${docsLabel} ${docs}\n${theme.muted("Support:")} https://community.openclaw.ai/\n`;
   });
 }

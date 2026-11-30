@@ -6,6 +6,7 @@ import { describeGatewayServiceRestart, resolveGatewayService } from "../daemon/
 import { isNonFatalSystemdInstallProbeError } from "../daemon/systemd.js";
 import { formatErrorMessage } from "../infra/errors.js";
 import { defaultRuntime } from "../runtime.js";
+import { t } from "../wizard/i18n/index.js";
 import { configurePrompts as prompts } from "./configure.prompts.js";
 import { gatewayInstallErrorHint } from "./daemon-install-helpers.js";
 import { GATEWAY_DAEMON_RUNTIME_OPTIONS, type GatewayDaemonRuntime } from "./daemon-runtime.js";
@@ -29,11 +30,11 @@ export async function maybeInstallDaemon(params: { port: number }): Promise<Daem
   }
   const action = installed
     ? await prompts.select({
-        message: "Gateway service already installed",
+        message: t("wizard.finalize.alreadyInstalled"),
         options: [
-          { value: "restart", label: "Restart" },
-          { value: "reinstall", label: "Reinstall" },
-          { value: "skip", label: "Skip" },
+          { value: "restart", label: t("wizard.finalize.restart") },
+          { value: "reinstall", label: t("wizard.finalize.reinstall") },
+          { value: "skip", label: t("common.skip") },
         ],
       })
     : "reinstall";
@@ -42,7 +43,7 @@ export async function maybeInstallDaemon(params: { port: number }): Promise<Daem
   }
   if (action === "restart") {
     await withProgress(
-      { label: "Gateway service", indeterminate: true, delayMs: 0 },
+      { label: t("wizard.finalize.gatewayService"), indeterminate: true, delayMs: 0 },
       async (progress) => {
         progress.setLabel("Restarting Gateway service…");
         const restartResult = await service.restart({
@@ -64,14 +65,14 @@ export async function maybeInstallDaemon(params: { port: number }): Promise<Daem
           return GATEWAY_DAEMON_RUNTIME_OPTIONS[0]?.value ?? suggested;
         }
         return await prompts.select<GatewayDaemonRuntime>({
-          message: "Gateway service runtime",
+          message: t("wizard.finalize.daemonRuntime"),
           options: GATEWAY_DAEMON_RUNTIME_OPTIONS,
           initialValue: suggested,
         });
       },
     });
     await withProgress(
-      { label: "Gateway service", indeterminate: true, delayMs: 0 },
+      { label: t("wizard.finalize.gatewayService"), indeterminate: true, delayMs: 0 },
       async (progress) => {
         progress.setLabel("Preparing Gateway service…");
 
@@ -85,7 +86,7 @@ export async function maybeInstallDaemon(params: { port: number }): Promise<Daem
         }
         if (tokenResolution.unavailableReason) {
           installError = [
-            "Gateway install blocked:",
+            t("wizard.finalize.gatewayInstallBlocked"),
             tokenResolution.unavailableReason,
             "Fix gateway auth config/token input and rerun configure.",
           ].join(" ");
@@ -103,10 +104,10 @@ export async function maybeInstallDaemon(params: { port: number }): Promise<Daem
         progress.setLabel("Installing Gateway service…");
         try {
           await installation.install();
-          progress.setLabel("Gateway service installed.");
+          progress.setLabel(t("wizard.finalize.gatewayServiceInstalled"));
         } catch (err) {
           installError = formatErrorMessage(err);
-          progress.setLabel("Gateway service install failed.");
+          progress.setLabel(t("wizard.finalize.gatewayServiceInstallFailed"));
         }
       },
     );

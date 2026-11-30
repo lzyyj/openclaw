@@ -37,39 +37,39 @@ export async function promptGatewayConfig(cfg: OpenClawConfig): Promise<{
   port: number;
 }> {
   const portRaw = await prompts.text({
-    message: "Gateway port",
+    message: t("wizard.gateway.port"),
     initialValue: String(resolveGatewayPort(cfg)),
     validate: validateGatewayPortInput,
   });
   const port = parseTcpPort(portRaw) ?? resolveGatewayPort(cfg);
 
   let bind = await prompts.select({
-    message: "Gateway bind mode",
+    message: t("configure.gateway.bindMode"),
     options: [
       {
         value: "loopback",
-        label: "Loopback (Local only)",
-        hint: "Bind to 127.0.0.1 - secure, local-only access",
+        label: t("configure.gateway.loopbackLabel"),
+        hint: t("configure.gateway.loopbackHint"),
       },
       {
         value: "tailnet",
-        label: "Tailnet (Tailscale IP)",
-        hint: "Bind to your Tailscale IP plus local loopback",
+        label: t("wizard.gateway.bindTailnet"),
+        hint: t("configure.gateway.tailnetHint"),
       },
       {
         value: "auto",
-        label: "Auto (Loopback → LAN)",
-        hint: "Prefer loopback; fall back to all interfaces if unavailable",
+        label: t("wizard.gateway.bindAuto"),
+        hint: t("configure.gateway.bindAutoHint"),
       },
       {
         value: "lan",
-        label: "LAN (All interfaces)",
-        hint: "Bind to 0.0.0.0 - accessible from anywhere on your network",
+        label: t("configure.gateway.lanLabel"),
+        hint: t("configure.gateway.lanHint"),
       },
       {
         value: "custom",
-        label: "Custom IP",
-        hint: "Specific IPv4s also bind 127.0.0.1",
+        label: t("wizard.gateway.bindCustom"),
+        hint: t("wizard.gateway.bindCustomHint"),
       },
     ],
   });
@@ -77,7 +77,7 @@ export async function promptGatewayConfig(cfg: OpenClawConfig): Promise<{
   let customBindHost: string | undefined;
   if (bind === "custom") {
     const input = await prompts.text({
-      message: "Custom IP address",
+      message: t("wizard.gateway.bindCustomIp"),
       placeholder: "192.168.1.100",
       validate: validateDottedDecimalIPv4Input,
     });
@@ -85,21 +85,21 @@ export async function promptGatewayConfig(cfg: OpenClawConfig): Promise<{
   }
 
   let authMode = await prompts.select<GatewayAuthChoice>({
-    message: "Gateway access protection",
+    message: t("configure.gateway.accessProtection"),
     options: [
       { value: "token", label: "Token (recommended)", hint: "Recommended default" },
       { value: "password", label: "Password" },
       {
         value: "trusted-proxy",
-        label: "Trusted Proxy",
-        hint: "Behind reverse proxy (Pomerium, Caddy, Traefik, etc.)",
+        label: t("configure.gateway.trustedProxyLabel"),
+        hint: t("configure.gateway.trustedProxyHint"),
       },
     ],
     initialValue: "token",
   });
 
   let tailscaleMode = await prompts.select({
-    message: "Tailscale exposure",
+    message: t("wizard.gateway.tailscaleExposure"),
     options: [...TAILSCALE_EXPOSURE_OPTIONS],
   });
 
@@ -108,7 +108,7 @@ export async function promptGatewayConfig(cfg: OpenClawConfig): Promise<{
   if (tailscaleMode !== "off") {
     tailscaleBin = await findTailscaleBinary();
     if (!tailscaleBin) {
-      note(TAILSCALE_MISSING_BIN_NOTE_LINES.join("\n"), "Tailscale Warning");
+      note(TAILSCALE_MISSING_BIN_NOTE_LINES.join("\n"), t("wizard.gatewayTailscale.warningTitle"));
     }
     note(TAILSCALE_DOCS_LINES.join("\n"), "Tailscale");
   }
@@ -116,20 +116,17 @@ export async function promptGatewayConfig(cfg: OpenClawConfig): Promise<{
   // Disable incompatible exposure before it rewrites the selected auth or bind.
   // Same-host proxies still require explicit loopback trust and consent.
   if (authMode === "trusted-proxy" && tailscaleMode !== "off") {
-    note(
-      "Trusted proxy auth is incompatible with Tailscale serve/funnel. Disabling Tailscale.",
-      "Note",
-    );
+    note(t("configure.gateway.trustedProxyTailscaleConflict"), "Note");
     tailscaleMode = "off";
   }
 
   if (tailscaleMode !== "off" && bind !== "loopback") {
-    note("Tailscale requires bind=loopback. Adjusting bind to loopback.", "Note");
+    note(t("configure.gateway.tailscaleBindAdjusted"), "Note");
     bind = "loopback";
   }
 
   if (tailscaleMode === "funnel" && authMode !== "password") {
-    note("Tailscale funnel requires password auth.", "Note");
+    note(t("configure.gateway.tailscaleFunnelNeedsPassword"), "Note");
     authMode = "password";
   }
 
@@ -141,24 +138,24 @@ export async function promptGatewayConfig(cfg: OpenClawConfig): Promise<{
 
   if (authMode === "token") {
     const tokenInputMode = await prompts.select<GatewayTokenInputMode>({
-      message: "Gateway token source",
+      message: t("configure.gateway.tokenSource"),
       options: [
         {
           value: "plaintext",
-          label: "Generate/store plaintext token",
-          hint: "Default",
+          label: t("configure.gateway.tokenPlaintext"),
+          hint: t("wizard.gateway.plaintextTokenHint"),
         },
         {
           value: "ref",
-          label: "Use SecretRef",
-          hint: "Store an env-backed reference instead of plaintext",
+          label: t("wizard.gateway.refLabel"),
+          hint: t("configure.gateway.refHint"),
         },
       ],
       initialValue: "plaintext",
     });
     if (tokenInputMode === "ref") {
       const envVar = await prompts.text({
-        message: "Gateway token env var",
+        message: t("configure.gateway.tokenEnvVar"),
         initialValue: "OPENCLAW_GATEWAY_TOKEN",
         placeholder: "OPENCLAW_GATEWAY_TOKEN",
         validate: (value) => {
@@ -178,7 +175,7 @@ export async function promptGatewayConfig(cfg: OpenClawConfig): Promise<{
       note(`Validated ${envVarName}. OpenClaw will store a token SecretRef.`, "Gateway token");
     } else {
       const tokenInput = await prompts.password({
-        message: "Gateway token (blank to generate)",
+        message: t("configure.gateway.tokenPrompt"),
       });
       gatewayToken = normalizeGatewayTokenInput(tokenInput) || randomToken();
     }
@@ -186,7 +183,7 @@ export async function promptGatewayConfig(cfg: OpenClawConfig): Promise<{
 
   if (authMode === "password") {
     const passwordInput = await prompts.password({
-      message: "Gateway password",
+      message: t("wizard.gateway.passwordPrompt"),
       validate: validateGatewayPasswordInput,
     });
     gatewayPassword = normalizeOptionalString(passwordInput) ?? "";
@@ -195,25 +192,25 @@ export async function promptGatewayConfig(cfg: OpenClawConfig): Promise<{
   if (authMode === "trusted-proxy") {
     note(
       [
-        "Trusted proxy mode: OpenClaw trusts user identity from a reverse proxy.",
-        "The proxy must authenticate users and pass identity via headers.",
-        "Only requests from specified proxy IPs will be trusted.",
+        t("configure.gateway.trustedProxyNote1"),
+        t("configure.gateway.trustedProxyNote2"),
+        t("configure.gateway.trustedProxyNote3"),
         "",
-        "Common use cases: Pomerium, Caddy + OAuth, Traefik + forward auth",
-        "Docs: https://docs.openclaw.ai/gateway/trusted-proxy-auth",
+        t("configure.gateway.trustedProxyNote4"),
+        t("configure.gateway.trustedProxyDocs"),
       ].join("\n"),
       "Trusted Proxy Auth",
     );
 
     const userHeader = await prompts.text({
-      message: "Header containing user identity",
+      message: t("configure.gateway.identityHeader"),
       placeholder: "x-forwarded-user",
       initialValue: "x-forwarded-user",
       validate: (value) => (value?.trim() ? undefined : "User header is required"),
     });
 
     const requiredHeadersRaw = await prompts.text({
-      message: "Required headers (comma-separated, optional)",
+      message: t("configure.gateway.requiredHeaders"),
       placeholder: "x-forwarded-proto,x-forwarded-host",
     });
     const requiredHeaders = requiredHeadersRaw
@@ -221,13 +218,13 @@ export async function promptGatewayConfig(cfg: OpenClawConfig): Promise<{
       : [];
 
     const allowUsersRaw = await prompts.text({
-      message: "Allowed users (comma-separated, blank = all authenticated users)",
+      message: t("configure.gateway.allowedUsers"),
       placeholder: "nick@example.com,admin@company.com",
     });
     const allowUsers = allowUsersRaw ? normalizeStringEntries(allowUsersRaw.split(",")) : [];
 
     const trustedProxiesRaw = await prompts.text({
-      message: "Trusted proxy IPs (comma-separated)",
+      message: t("configure.gateway.trustedProxyIps"),
       placeholder: "10.0.1.10,192.168.1.5",
       validate: (value) =>
         (value ?? "").split(",").every((address) => parseIpAddressOrCidr(address))
